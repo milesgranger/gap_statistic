@@ -207,6 +207,9 @@ impl KMeans {
         */
         //let mut classifications = Vec::new();
         // Sort the data into which centroid it should be pushed to
+        if data.rows() == 0 {
+            return Vec::new();
+        }
         let centroids = self.centroids.as_ref().unwrap();
         data.outer_iter()
             .map(|point| {

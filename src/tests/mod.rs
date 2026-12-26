@@ -214,3 +214,22 @@ fn test_centroid_distance_parity() {
         .sqrt();
     assert_eq!(Centroid::distance(&col0, &col2), ref_dist);
 }
+
+#[test]
+fn test_predict_empty_input() {
+    use kmeans::KMeans;
+
+    // Unfitted KMeans on empty inputs (e.g. shape (0, 1)) must return an empty vec without panicking.
+    let km = KMeans::new(2, 0.00005, 10, 1);
+    let empty_0x1 = Array2::<f64>::zeros((0, 1));
+    let empty_0x3 = Array2::<f64>::zeros((0, 3));
+    assert_eq!(km.predict(&empty_0x1.view()), Vec::<u32>::new());
+    assert_eq!(km.predict(&empty_0x3.view()), Vec::<u32>::new());
+
+    // Fitted KMeans on empty input also returns an empty vec.
+    let mut fitted = KMeans::new(2, 0.00005, 10, 1);
+    let data = arr2(&[[0.0_f64], [1.0], [10.0], [11.0]]);
+    fitted.fit(&data.view());
+    assert_eq!(fitted.predict(&empty_0x1.view()), Vec::<u32>::new());
+    assert_eq!(fitted.predict(&data.view()).len(), 4);
+}
