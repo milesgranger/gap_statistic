@@ -37,6 +37,45 @@ impl Centroid {
         }
     }
 
+    #[inline]
+    pub(crate) fn distance_sq(point_a: &ArrayView1<f64>, point_b: &ArrayView1<f64>) -> f64 {
+        if let (Some(a), Some(b)) = (point_a.as_slice(), point_b.as_slice()) {
+            let n = a.len().min(b.len());
+            let a = &a[..n];
+            let b = &b[..n];
+            let mut s0 = 0.0;
+            let mut s1 = 0.0;
+            let mut s2 = 0.0;
+            let mut s3 = 0.0;
+            let mut ca = a.chunks_exact(4);
+            let mut cb = b.chunks_exact(4);
+            for (xa, xb) in ca.by_ref().zip(cb.by_ref()) {
+                let d0 = xa[0] - xb[0];
+                let d1 = xa[1] - xb[1];
+                let d2 = xa[2] - xb[2];
+                let d3 = xa[3] - xb[3];
+                s0 += d0 * d0;
+                s1 += d1 * d1;
+                s2 += d2 * d2;
+                s3 += d3 * d3;
+            }
+            let mut acc = (s0 + s1) + (s2 + s3);
+            for (&x, &y) in ca.remainder().iter().zip(cb.remainder().iter()) {
+                let d = x - y;
+                acc += d * d;
+            }
+            acc
+        } else {
+            point_a
+                .iter()
+                .zip(point_b.iter())
+                .fold(0.0, |acc, (&a, &b)| {
+                    let d = a - b;
+                    acc + d * d
+                })
+        }
+    }
+
     pub fn distance(point_a: &ArrayView1<f64>, point_b: &ArrayView1<f64>) -> f64 {
         /*
             Compuet the distance of a point from the center of this centroid
@@ -44,12 +83,7 @@ impl Centroid {
         */
 
         // Calculate Euclidean distance
-        point_a
-            .into_iter()
-            .zip(point_b.into_iter())
-            .map(|(a, b): (&f64, &f64)| (a - b).powf(2f64))
-            .sum::<f64>()
-            .sqrt()
+        Self::distance_sq(point_a, point_b).sqrt()
     }
 
     pub fn update(&mut self, data: &Array2<f64>) {
@@ -173,21 +207,19 @@ impl KMeans {
         */
         //let mut classifications = Vec::new();
         // Sort the data into which centroid it should be pushed to
+        let centroids = self.centroids.as_ref().unwrap();
         data.outer_iter()
             .map(|point| {
-                let (distance, label) = &self
-                    .centroids
-                    .as_ref()
-                    .unwrap()
+                let (_distance_sq, label) = centroids
                     .iter()
                     .map(|centroid| {
                         (
-                            Centroid::distance(&centroid.center.view(), &point),
+                            Centroid::distance_sq(&centroid.center.view(), &point),
                             centroid.label,
                         )
                     })
                     .fold((0., 0), |a, b| if a.0 < b.0 { a } else { b });
-                *label
+                label
             })
             .collect::<Vec<u32>>()
     }
@@ -268,16 +300,10 @@ impl KMeans {
         */
 
         // Compute normed distances from each point to center
-        let mut distances = points
-            .outer_iter()
-            .map(|point| {
-                (point.to_owned() - center.to_owned())
-                    .to_vec()
-                    .iter()
-                    .map(|v| v.abs().powf(2_f64))
-                    .sum()
-            })
-            .map(|normalized: f64| (normalized).powf(2_f64));
+        let distances = points.outer_iter().map(|point| {
+            let sq = Centroid::distance_sq(&point, center);
+            sq * sq
+        });
 
         // If previous distances were passed, return the lowest dist when compared against new distances
         // otherwise return the current distances.

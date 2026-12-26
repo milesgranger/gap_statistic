@@ -1,7 +1,6 @@
 use ndarray::{Array, Array1, Array2, ArrayView1, ArrayView2, Axis};
 use ndarray_parallel::prelude::*;
 use ndarray_rand::RandomExt;
-use num_traits::pow::Pow;
 use rand::distributions::Uniform;
 use statrs::statistics::Statistics;
 use std::collections::HashMap;
@@ -93,14 +92,20 @@ fn calculate_gap(data: &ArrayView2<f64>, n_clusters: u32, iter: u32, n_refs: u32
     let gap_value = ref_log_dispersion - log_dispersion;
     let sdk = ref_dispersions
         .iter()
-        .map(|v| (v.log2() - ref_log_dispersion).powf(2.0))
+        .map(|v| {
+            let d = v.log2() - ref_log_dispersion;
+            d * d
+        })
         .mean()
         .sqrt();
     let sk = (1. + 1. / n_refs as f64).sqrt() * sdk;
     let gap_star = ref_dispersions.iter().mean() - dispersion;
     let sdk_star = ref_dispersions
         .iter()
-        .map(|v| (v - dispersion).powf(2.0))
+        .map(|v| {
+            let d = v - dispersion;
+            d * d
+        })
         .mean()
         .sqrt();
     let sk_star = (1. + 1. / n_refs as f64).sqrt() * sdk_star;
@@ -124,28 +129,39 @@ fn calculate_dispersion(
     labels: Vec<u32>,
     centroids: &Vec<Centroid>,
 ) -> f64 {
-    // Place centroids in hashmap for looking up
-    let centroid_lookup = HashMap::<u32, Array1<f64>>::from_iter(
+    let direct_indexed = centroids
+        .iter()
+        .enumerate()
+        .all(|(i, c)| c.label as usize == i);
+
+    if direct_indexed {
+        return labels
+            .iter()
+            .zip(data.outer_iter())
+            .map(|(&label, point)| {
+                let centroid = centroids
+                    .get(label as usize)
+                    .unwrap_or_else(|| panic!("Couldn't find point for label: {}!", label));
+                Centroid::distance_sq(&point, &centroid.center.view())
+            })
+            .sum();
+    }
+
+    // Fallback when centroid labels are not contiguous 0..k
+    let centroid_lookup = HashMap::<u32, &Array1<f64>>::from_iter(
         centroids
             .iter()
-            .map(|centroid| (centroid.label as u32, centroid.center.clone())),
+            .map(|centroid| (centroid.label, &centroid.center)),
     );
 
-    let dispersion: f64 = labels
+    labels
         .iter()
         .zip(data.outer_iter())
         .map(|(label, point)| {
-            point
-                .iter()
-                .zip(
-                    centroid_lookup
-                        .get(label as &u32)
-                        .expect(&format!("Couldn't find point for label: {}!", label))
-                        .iter(),
-                )
-                .map(|(a, b): (&f64, &f64)| (a - b).abs().pow(2))
-                .sum::<f64>()
+            let center = centroid_lookup
+                .get(label)
+                .unwrap_or_else(|| panic!("Couldn't find point for label: {}!", label));
+            Centroid::distance_sq(&point, &center.view())
         })
-        .sum();
-    dispersion
+        .sum()
 }

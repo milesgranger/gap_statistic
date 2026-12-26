@@ -163,3 +163,54 @@ fn test_optimalk() {
     let _result = gap_statistic::optimal_k(&x.view(), cluster_range.view(), 10, 10);
     // println!("Got {:?}", result)
 }
+
+#[test]
+fn test_centroid_distance_parity() {
+    use kmeans::Centroid;
+    use ndarray::Axis;
+
+    // Contiguous arrays across multiple lengths (below, equal to, and above 4-way unroll)
+    for &dim in &[0usize, 1, 2, 3, 4, 5, 7, 8, 15, 16, 65] {
+        let a = Array1::from_iter((0..dim).map(|i| (i as f64) * 1.25 - 3.5));
+        let b = Array1::from_iter((0..dim).map(|i| -0.75 * (i as f64) + 2.0));
+
+        let ref_sq: f64 = a.iter().zip(b.iter()).map(|(x, y)| (x - y).powf(2.0)).sum();
+        let ref_dist = ref_sq.sqrt();
+        let got_sq = Centroid::distance_sq(&a.view(), &b.view());
+        let got_dist = Centroid::distance(&a.view(), &b.view());
+
+        let ulp_tol = 4.0 * f64::EPSILON * ref_sq.max(1.0);
+        assert!(
+            (got_sq - ref_sq).abs() <= ulp_tol,
+            "dim={}: got_sq={} ref_sq={}",
+            dim,
+            got_sq,
+            ref_sq
+        );
+        assert!(
+            (got_dist - ref_dist).abs() <= 4.0 * f64::EPSILON * ref_dist.max(1.0),
+            "dim={}: got_dist={} ref_dist={}",
+            dim,
+            got_dist,
+            ref_dist
+        );
+    }
+
+    // Non-contiguous (strided column) views
+    let mat = arr2(&[
+        [1.0_f64, 2.0, 3.0],
+        [4.0, 5.0, 6.0],
+        [7.0, 8.0, 9.0],
+        [10.0, 11.0, 12.0],
+    ]);
+    let col0 = mat.index_axis(Axis(1), 0);
+    let col2 = mat.index_axis(Axis(1), 2);
+    assert!(col0.as_slice().is_none());
+    let ref_dist = col0
+        .iter()
+        .zip(col2.iter())
+        .map(|(x, y)| (x - y).powf(2.0))
+        .sum::<f64>()
+        .sqrt();
+    assert_eq!(Centroid::distance(&col0, &col2), ref_dist);
+}
